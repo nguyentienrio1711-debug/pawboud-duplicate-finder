@@ -2,6 +2,7 @@ package com.pawboud.duplicatefinder.shizuku
 
 import com.pawboud.duplicatefinder.IPrivilegedFileService
 import com.pawboud.duplicatefinder.engine.FileDataSource
+import com.pawboud.duplicatefinder.engine.TraversalResult
 import com.pawboud.duplicatefinder.model.FileEntry
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
@@ -24,7 +25,7 @@ class ShizukuFileDataSource(
         includeHiddenFiles: Boolean,
         excludedDirNames: Set<String>,
         onFileVisited: (count: Int, currentPath: String) -> Unit
-    ): List<FileEntry> = withContext(Dispatchers.IO) {
+    ): TraversalResult = withContext(Dispatchers.IO) {
         val results = ArrayList<FileEntry>(1024)
         val sessionId = service.startTraversal(
             roots,
@@ -63,7 +64,7 @@ class ShizukuFileDataSource(
         } finally {
             runCatching { service.closeSession(sessionId) }
         }
-        results
+        TraversalResult(files = results)
     }
 
     override suspend fun computePartialHash(path: String, size: Long): String? = withContext(Dispatchers.IO) {

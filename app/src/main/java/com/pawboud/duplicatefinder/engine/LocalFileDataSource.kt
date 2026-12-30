@@ -27,7 +27,7 @@ class LocalFileDataSource : FileDataSource {
         includeHiddenFiles: Boolean,
         excludedDirNames: Set<String>,
         onFileVisited: (count: Int, currentPath: String) -> Unit
-    ): List<FileEntry> = withContext(Dispatchers.IO) {
+    ): TraversalResult = withContext(Dispatchers.IO) {
         val results = ArrayList<FileEntry>(1024)
         val visitedCanonicalDirs = HashSet<String>()
         val queue = ArrayDeque<File>()
@@ -40,6 +40,8 @@ class LocalFileDataSource : FileDataSource {
         }
 
         var count = 0
+        var dirsVisited = 0
+        var dirsDenied = 0
         while (queue.isNotEmpty()) {
             currentCoroutineContext().ensureActive()
             val dir = queue.removeFirst()
@@ -47,7 +49,12 @@ class LocalFileDataSource : FileDataSource {
             val canonicalDir = runCatching { dir.canonicalPath }.getOrDefault(dir.absolutePath)
             if (!visitedCanonicalDirs.add(canonicalDir)) continue
 
-            val children = dir.listFiles() ?: continue
+            val children = dir.listFiles()
+            if (children == null) {
+                dirsDenied++
+                continue
+            }
+            dirsVisited++
             for (child in children) {
                 currentCoroutineContext().ensureActive()
                 val name = child.name
@@ -76,7 +83,7 @@ class LocalFileDataSource : FileDataSource {
                             )
                         )
                         count++
-                        if (count % 50 == 0) {
+                        if (count == 1 || count % 10 == 0) {
                             onFileVisited(count, child.absolutePath)
                         }
                     }
@@ -84,7 +91,7 @@ class LocalFileDataSource : FileDataSource {
             }
         }
         onFileVisited(count, "")
-        results
+        TraversalResult(files = results, dirsVisited = dirsVisited, dirsDenied = dirsDenied)
     }
 
     override suspend fun computePartialHash(path: String, size: Long): String? = withContext(Dispatchers.IO) {

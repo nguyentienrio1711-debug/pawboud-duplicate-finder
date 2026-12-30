@@ -9,7 +9,6 @@ import com.pawboud.duplicatefinder.engine.DuplicateDetector
 import com.pawboud.duplicatefinder.engine.FileDataSource
 import com.pawboud.duplicatefinder.engine.LocalFileDataSource
 import com.pawboud.duplicatefinder.model.DeleteResult
-import com.pawboud.duplicatefinder.model.DuplicateGroup
 import com.pawboud.duplicatefinder.model.KeepStrategy
 import com.pawboud.duplicatefinder.model.ScanConfig
 import com.pawboud.duplicatefinder.model.ScanPhase
@@ -25,38 +24,31 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 
-enum class ScanScopePreset(val labelVi: String, val paths: List<String>, val requiresShizukuHint: Boolean = false) {
-    STORAGE_ROOT(
-        "Toàn bộ bộ nhớ",
-        listOf("/storage/emulated/0")
-    ),
-    ANDROID_DATA(
-        "Android/data & obb (Shizuku)",
-        listOf("/storage/emulated/0/Android/data", "/storage/emulated/0/Android/obb"),
-        requiresShizukuHint = true
-    ),
-    DOWNLOAD(
-        "Download",
-        listOf("/storage/emulated/0/Download")
-    ),
-    MEDIA(
-        "DCIM & Pictures",
-        listOf("/storage/emulated/0/DCIM", "/storage/emulated/0/Pictures")
-    ),
-    CUSTOM(
-        "Tùy chỉnh",
-        emptyList()
-    )
+enum class ScanScopePreset(val labelVi: String, val requiresShizukuHint: Boolean = false) {
+    STORAGE_ROOT("Toàn bộ bộ nhớ"),
+    ANDROID_DATA("Android/data & obb (Shizuku)", requiresShizukuHint = true),
+    DOWNLOAD("Download"),
+    MEDIA("DCIM & Pictures"),
+    CUSTOM("Tùy chỉnh");
+
+    fun resolvePaths(externalRoot: String): List<String> = when (this) {
+        STORAGE_ROOT -> listOf(externalRoot)
+        ANDROID_DATA -> listOf("$externalRoot/Android/data", "$externalRoot/Android/obb")
+        DOWNLOAD -> listOf("$externalRoot/Download")
+        MEDIA -> listOf("$externalRoot/DCIM", "$externalRoot/Pictures")
+        CUSTOM -> emptyList()
+    }
 }
 
 data class MainUiState(
     val selectedPreset: ScanScopePreset = ScanScopePreset.STORAGE_ROOT,
-    val customPath: String = "/storage/emulated/0",
-    val minSizeBytes: Long = 1024L,
+    val customPath: String = Environment.getExternalStorageDirectory().absolutePath,
+    val minSizeBytes: Long = 1L,
     val includeHiddenFiles: Boolean = false,
     val verifyByteByByte: Boolean = false,
     val keepStrategy: KeepStrategy = KeepStrategy.CLEANEST_NAME,
     val hasAllFilesPermission: Boolean = false,
+    val showPermissionRequiredDialog: Boolean = false,
     val isScanning: Boolean = false,
     val isDeleting: Boolean = false,
     val progress: ScanProgress = ScanProgress(),
@@ -78,7 +70,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     val shizukuManager = ShizukuManager(application)
     val shizukuState: StateFlow<ShizukuUiState> = shizukuManager.state
 
-    private val _uiState = MutableStateFlow(MainUiState())
+    private val externalRoot: String =
+        runCatching { Environment.getExternalStorageDirectory().absolutePath }
+            .getOrDefault("/storage/emulated/0")
+
+    private val _uiState = MutableStateFlow(MainUiState(customPath = externalRoot))
     val uiState: StateFlow<MainUiState> = _uiState.asStateFlow()
 
     private var scanJob: Job? = null
@@ -101,6 +97,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
         _uiState.value = _uiState.value.copy(hasAllFilesPermission = hasAllFiles)
         shizukuManager.refreshStatus()
+        if (shizukuState.value.isPermissionGranted && !shizukuState.value.isServiceBound) {
+            shizukuManager.bindPrivilegedService()
+        }
     }
 
     fun selectPreset(preset: ScanScopePreset) {
@@ -131,6 +130,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _uiState.value = _uiState.value.copy(errorMessage = null)
     }
 
+    fun dismissPermissionDialog() {
+        _uiState.value = _uiState.value.copy(showPermissionRequiredDialog = false)
+    }
+
     fun dismissDeleteResult() {
         _uiState.value = _uiState.value.copy(lastDeleteResult = null)
     }
@@ -138,12 +141,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun startScan() {
         if (_uiState.value.isScanning) return
 
+        refreshStoragePermission()
+
         val roots = when (_uiState.value.selectedPreset) {
             ScanScopePreset.CUSTOM -> _uiState.value.customPath
                 .split(",", ";")
                 .map { it.trim() }
                 .filter { it.isNotEmpty() }
-            else -> _uiState.value.selectedPreset.paths
+            else -> _uiState.value.selectedPreset.resolvePaths(externalRoot)
         }
 
         if (roots.isEmpty()) {
@@ -152,6 +157,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
 
         val dataSource = resolveDataSource()
+        if (!dataSource.isPrivileged && !_uiState.value.hasAllFilesPermission) {
+            _uiState.value = _uiState.value.copy(showPermissionRequiredDialog = true)
+            return
+        }
+
         if (_uiState.value.selectedPreset.requiresShizukuHint && !dataSource.isPrivileged) {
             _uiState.value = _uiState.value.copy(
                 errorMessage = "Thư mục Android/data & obb trên Android 15 cần quyền Shizuku. Hãy cấp quyền Shizuku ở thẻ phía trên."
@@ -171,6 +181,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         scanJob = viewModelScope.launch {
             _uiState.value = _uiState.value.copy(
                 isScanning = true,
+                showPermissionRequiredDialog = false,
                 scanResult = null,
                 lastDeleteResult = null,
                 errorMessage = null,
@@ -221,6 +232,34 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     }
                 )
             }
+        }
+        _uiState.value = _uiState.value.copy(
+            scanResult = currentResult.copy(groups = updatedGroups)
+        )
+    }
+
+    fun selectRecommendedDuplicates() {
+        val currentResult = _uiState.value.scanResult ?: return
+        val updatedGroups = currentResult.groups.map { group ->
+            group.copy(
+                items = group.items.map { item ->
+                    item.copy(selectedForDeletion = !item.keepRecommended)
+                }
+            )
+        }
+        _uiState.value = _uiState.value.copy(
+            scanResult = currentResult.copy(groups = updatedGroups)
+        )
+    }
+
+    fun deselectAll() {
+        val currentResult = _uiState.value.scanResult ?: return
+        val updatedGroups = currentResult.groups.map { group ->
+            group.copy(
+                items = group.items.map { item ->
+                    item.copy(selectedForDeletion = false)
+                }
+            )
         }
         _uiState.value = _uiState.value.copy(
             scanResult = currentResult.copy(groups = updatedGroups)

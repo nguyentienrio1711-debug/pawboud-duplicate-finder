@@ -2,6 +2,12 @@ package com.pawboud.duplicatefinder.engine
 
 import com.pawboud.duplicatefinder.model.FileEntry
 
+data class TraversalResult(
+    val files: List<FileEntry>,
+    val dirsVisited: Int = 0,
+    val dirsDenied: Int = 0
+)
+
 /**
  * Abstraction over file system operations so the duplicate detection engine
  * can run identically over normal storage, Shizuku privileged IPC, or JVM unit tests.
@@ -19,7 +25,7 @@ interface FileDataSource {
         includeHiddenFiles: Boolean,
         excludedDirNames: Set<String>,
         onFileVisited: (count: Int, currentPath: String) -> Unit
-    ): List<FileEntry>
+    ): TraversalResult
 
     /**
      * Computes a fast partial SHA-256 hash using head + middle + tail slices + file size.

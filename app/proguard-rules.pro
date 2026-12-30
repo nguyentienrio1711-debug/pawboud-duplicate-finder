@@ -1,5 +1,7 @@
 -keep class com.pawboud.duplicatefinder.shizuku.** { *; }
+-keep class com.pawboud.duplicatefinder.engine.** { *; }
+-keep class com.pawboud.duplicatefinder.model.** { *; }
 -keep interface com.pawboud.duplicatefinder.IPrivilegedFileService { *; }
--keep class com.pawboud.duplicatefinder.IPrivilegedFileService$Stub { *; }
+-keep class com.pawboud.duplicatefinder.IPrivilegedFileService$** { *; }
 -keep class rikka.shizuku.** { *; }
 -dontwarn rikka.shizuku.**

@@ -77,7 +77,9 @@ data class ScanResult(
     val totalWastedBytes: Long,
     val durationMs: Long,
     val usedShizuku: Boolean,
-    val skippedErrors: Int = 0
+    val skippedErrors: Int = 0,
+    val dirsVisited: Int = 0,
+    val dirsDenied: Int = 0
 )
 
 data class DeleteResult(

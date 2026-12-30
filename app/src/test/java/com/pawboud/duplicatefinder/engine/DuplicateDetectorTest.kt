@@ -123,4 +123,69 @@ class DuplicateDetectorTest {
         val newestFirst = detector.sortByKeepPreference(listOf(oldFile, newFile), KeepStrategy.NEWEST)
         assertEquals("new.jpg", newestFirst.first().name)
     }
+
+    @Test
+    fun `scans and deletes via ShizukuFileDataSource IPC pipeline`() = runTest {
+        val dir = tempFolder.newFolder("shizuku_sim")
+        val payload = "Shizuku privileged scan test payload".repeat(40).toByteArray()
+        val f1 = File(dir, "original.apk").apply { writeBytes(payload) }
+        val f2 = File(dir, "original (1).apk").apply { writeBytes(payload) }
+
+        val fakeService = object : com.pawboud.duplicatefinder.IPrivilegedFileService {
+            override fun asBinder(): android.os.IBinder? = null
+            private var returned = false
+            override fun getUid(): Int = 2000
+            override fun getPid(): Int = 1234
+            override fun startTraversal(
+                roots: MutableList<String>?,
+                minSizeBytes: Long,
+                includeEmptyFiles: Boolean,
+                includeHiddenFiles: Boolean,
+                excludedDirNames: MutableList<String>?
+            ): Long {
+                returned = false
+                return 1L
+            }
+
+            override fun nextBatch(sessionId: Long, maxItems: Int): MutableList<String> {
+                if (returned) return mutableListOf()
+                returned = true
+                return mutableListOf(
+                    "${f1.absolutePath}\t${f1.name}\t${f1.length()}\t${f1.lastModified()}\t1\t101",
+                    "${f2.absolutePath}\t${f2.name}\t${f2.length()}\t${f2.lastModified()}\t1\t102"
+                )
+            }
+
+            override fun closeSession(sessionId: Long) {}
+            override fun computePartialHash(path: String, size: Long): String =
+                HashingUtils.computePartialSha256(File(path), size)
+            override fun computeFullHash(path: String): String =
+                HashingUtils.computeFullSha256(File(path))
+            override fun areBytesEqual(pathA: String, pathB: String): Boolean =
+                HashingUtils.areFilesByteEqual(File(pathA), File(pathB))
+            override fun deleteFile(path: String): String =
+                if (File(path).delete()) "" else "Failed"
+            override fun destroy() {}
+        }
+
+        val shizukuSource = com.pawboud.duplicatefinder.shizuku.ShizukuFileDataSource(fakeService)
+        val detector = DuplicateDetector(shizukuSource)
+        val result = detector.scan(
+            ScanConfig(
+                roots = listOf(dir.absolutePath),
+                minSizeBytes = 1L,
+                verifyByteByByte = true
+            )
+        )
+
+        assertTrue(result.usedShizuku)
+        assertEquals(2, result.totalFilesScanned)
+        assertEquals(1, result.groups.size)
+
+        val toDelete = result.groups.first().items.first { it.selectedForDeletion }
+        assertEquals("original (1).apk", toDelete.entry.name)
+        assertEquals(null, shizukuSource.deleteFile(toDelete.entry.path))
+        assertFalse(f2.exists())
+        assertTrue(f1.exists())
+    }
 }

@@ -34,7 +34,7 @@ class DuplicateDetector(
 
         // Stage 1: Traverse filesystem
         onProgress(ScanProgress(phase = ScanPhase.TRAVERSING))
-        val rawFiles = dataSource.listFiles(
+        val traversal = dataSource.listFiles(
             roots = config.roots,
             minSizeBytes = config.minSizeBytes,
             includeEmptyFiles = config.includeEmptyFiles,
@@ -51,7 +51,7 @@ class DuplicateDetector(
         }
 
         // Stage 2: Deduplicate same-path and hardlinked entries (same st_dev + st_ino)
-        val uniqueEntries = deduplicatePhysicalEntries(rawFiles)
+        val uniqueEntries = deduplicatePhysicalEntries(traversal.files)
 
         // Stage 3: Group by exact file size
         onProgress(
@@ -203,7 +203,9 @@ class DuplicateDetector(
             totalWastedBytes = totalWasted,
             durationMs = durationMs,
             usedShizuku = dataSource.isPrivileged,
-            skippedErrors = skippedErrors
+            skippedErrors = skippedErrors,
+            dirsVisited = traversal.dirsVisited,
+            dirsDenied = traversal.dirsDenied
         )
     }
 

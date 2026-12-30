@@ -379,27 +379,47 @@ fun MainScreen(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .padding(16.dp),
-                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
                             Text(
-                                text = if (result.groups.isEmpty()) {
-                                    "Không phát hiện file trùng lặp nào!"
-                                } else {
-                                    "Tìm thấy ${result.groups.size} nhóm trùng lặp"
+                                text = when {
+                                    result.totalFilesScanned == 0 ->
+                                        "Không đọc được file nào (0 file)"
+                                    result.groups.isEmpty() ->
+                                        "Không phát hiện file trùng lặp nào!"
+                                    else ->
+                                        "Tìm thấy ${result.groups.size} nhóm trùng lặp"
                                 },
                                 style = MaterialTheme.typography.titleSmall,
                                 fontWeight = FontWeight.Bold
                             )
                             Text(
-                                text = "Đã quét ${result.totalFilesScanned} file trong ${result.durationMs} ms • " +
-                                    "Dung lượng lãng phí: ${formatBytes(result.totalWastedBytes)}",
+                                text = "Đã quét ${result.totalFilesScanned} file (${result.dirsVisited} thư mục) trong ${result.durationMs} ms • " +
+                                    "Lãng phí: ${formatBytes(result.totalWastedBytes)}",
                                 style = MaterialTheme.typography.bodySmall
                             )
+                            if (result.dirsDenied > 0 || result.skippedErrors > 0) {
+                                Text(
+                                    text = "Bị từ chối quyền: ${result.dirsDenied} thư mục, ${result.skippedErrors} file (bật Shizuku để quét sâu hơn)",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.error
+                                )
+                            }
                             Text(
-                                text = if (result.usedShizuku) "Chế độ: Shizuku hệ thống" else "Chế độ: Lưu trữ thông thường",
+                                text = if (result.usedShizuku) "Chế độ: Shizuku hệ thống" else "Chế độ: Bộ nhớ thông thường (All Files)",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.primary
                             )
+                            if (result.groups.isNotEmpty()) {
+                                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    OutlinedButton(onClick = { viewModel.selectRecommendedDuplicates() }) {
+                                        Text("Chọn bản trùng gợi ý")
+                                    }
+                                    TextButton(onClick = { viewModel.deselectAll() }) {
+                                        Text("Bỏ chọn tất cả")
+                                    }
+                                }
+                            }
                         }
                     }
                 }
@@ -412,6 +432,45 @@ fun MainScreen(
                 }
             }
         }
+    }
+
+    if (uiState.showPermissionRequiredDialog) {
+        AlertDialog(
+            onDismissRequest = { viewModel.dismissPermissionDialog() },
+            title = { Text("Cần cấp quyền truy cập file") },
+            text = {
+                Text(
+                    "Trên Android 15, ứng dụng cần quyền \"Truy cập tất cả tệp (All Files)\" hoặc \"Shizuku\" thì mới đọc và quét được dữ liệu trong bộ nhớ."
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        viewModel.dismissPermissionDialog()
+                        onRequestAllFilesPermission()
+                    }
+                ) {
+                    Text("Cấp quyền bộ nhớ")
+                }
+            },
+            dismissButton = {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (shizukuState.isBinderAlive && !shizukuState.isPermissionGranted) {
+                        TextButton(
+                            onClick = {
+                                viewModel.dismissPermissionDialog()
+                                viewModel.shizukuManager.requestPermission()
+                            }
+                        ) {
+                            Text("Cấp Shizuku")
+                        }
+                    }
+                    TextButton(onClick = { viewModel.dismissPermissionDialog() }) {
+                        Text("Đóng")
+                    }
+                }
+            }
+        )
     }
 
     if (showDeleteConfirm) {
