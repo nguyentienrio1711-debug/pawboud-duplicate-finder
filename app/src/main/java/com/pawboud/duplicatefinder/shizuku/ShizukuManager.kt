@@ -180,7 +180,19 @@ class ShizukuManager(private val context: Context) {
         privilegedService = null
     }
 
-    fun getServiceOrNull(): IPrivilegedFileService? = privilegedService
+    fun getServiceOrNull(): IPrivilegedFileService? {
+        val service = privilegedService ?: return null
+        val alive = runCatching {
+            val binder = service.asBinder()
+            binder != null && binder.isBinderAlive && binder.pingBinder()
+        }.getOrDefault(false)
+        if (!alive) {
+            privilegedService = null
+            refreshStatus()
+            return null
+        }
+        return service
+    }
 
     private fun isPackageInstalled(packageName: String): Boolean {
         return runCatching {

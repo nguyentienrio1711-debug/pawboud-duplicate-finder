@@ -188,4 +188,59 @@ class DuplicateDetectorTest {
         assertFalse(f2.exists())
         assertTrue(f1.exists())
     }
+
+    @Test
+    fun `paginates 1200 files in single directory in bounded batches`() = runTest {
+        val dir = tempFolder.newFolder("many_files")
+        val allEntries = (1..1200).map { i ->
+            val path = "${dir.absolutePath}/file_$i.txt"
+            "$path\tfile_$i.txt\t100\t1000\t1\t$i"
+        }
+
+        val observedBatchSizes = mutableListOf<Int>()
+        val fakeService = object : com.pawboud.duplicatefinder.IPrivilegedFileService {
+            override fun asBinder(): android.os.IBinder? = null
+            private var cursor = 0
+            override fun getUid(): Int = 2000
+            override fun getPid(): Int = 1234
+            override fun startTraversal(
+                roots: MutableList<String>?,
+                minSizeBytes: Long,
+                includeEmptyFiles: Boolean,
+                includeHiddenFiles: Boolean,
+                excludedDirNames: MutableList<String>?
+            ): Long {
+                cursor = 0
+                return 1L
+            }
+
+            override fun nextBatch(sessionId: Long, maxItems: Int): MutableList<String> {
+                val end = (cursor + maxItems).coerceAtMost(allEntries.size)
+                val slice = allEntries.subList(cursor, end).toMutableList()
+                cursor = end
+                if (slice.isNotEmpty()) observedBatchSizes.add(slice.size)
+                return slice
+            }
+
+            override fun closeSession(sessionId: Long) {}
+            override fun computePartialHash(path: String, size: Long): String? = null
+            override fun computeFullHash(path: String): String? = null
+            override fun areBytesEqual(pathA: String, pathB: String): Boolean = false
+            override fun deleteFile(path: String): String = ""
+            override fun destroy() {}
+        }
+
+        val shizukuSource = com.pawboud.duplicatefinder.shizuku.ShizukuFileDataSource(fakeService)
+        val traversal = shizukuSource.listFiles(
+            roots = listOf(dir.absolutePath),
+            minSizeBytes = 1L,
+            includeEmptyFiles = false,
+            includeHiddenFiles = false,
+            excludedDirNames = emptySet()
+        ) { _, _ -> }
+
+        assertEquals(1200, traversal.files.size)
+        assertTrue(observedBatchSizes.isNotEmpty())
+        assertTrue(observedBatchSizes.all { it <= 150 })
+    }
 }

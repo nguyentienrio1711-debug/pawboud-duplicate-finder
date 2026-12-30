@@ -201,6 +201,35 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     isScanning = false,
                     progress = _uiState.value.progress.copy(phase = ScanPhase.CANCELLED)
                 )
+            } catch (remoteEx: android.os.RemoteException) {
+                shizukuManager.refreshStatus()
+                if (shizukuState.value.isPermissionGranted) {
+                    shizukuManager.bindPrivilegedService()
+                }
+                if (_uiState.value.hasAllFilesPermission && !_uiState.value.selectedPreset.requiresShizukuHint) {
+                    runCatching {
+                        val fallbackDetector = DuplicateDetector(LocalFileDataSource())
+                        val fallbackResult = fallbackDetector.scan(config) { progress ->
+                            _uiState.value = _uiState.value.copy(progress = progress)
+                        }
+                        _uiState.value = _uiState.value.copy(
+                            isScanning = false,
+                            scanResult = fallbackResult
+                        )
+                    }.onFailure { fallbackEx ->
+                        _uiState.value = _uiState.value.copy(
+                            isScanning = false,
+                            progress = _uiState.value.progress.copy(phase = ScanPhase.ERROR),
+                            errorMessage = "Lỗi Shizuku Binder (${remoteEx.message}); fallback cũng lỗi: ${fallbackEx.message}"
+                        )
+                    }
+                } else {
+                    _uiState.value = _uiState.value.copy(
+                        isScanning = false,
+                        progress = _uiState.value.progress.copy(phase = ScanPhase.ERROR),
+                        errorMessage = "Dịch vụ Shizuku bị ngắt kết nối (${remoteEx.message}). Hãy nhấn 'Kết nối dịch vụ hệ thống' rồi thử lại."
+                    )
+                }
             } catch (e: Exception) {
                 _uiState.value = _uiState.value.copy(
                     isScanning = false,

@@ -34,11 +34,14 @@ class ShizukuFileDataSource(
             includeHiddenFiles,
             excludedDirNames.toList()
         )
+        if (sessionId < 0L) {
+            return@withContext TraversalResult(files = results)
+        }
         try {
             var count = 0
             while (true) {
                 currentCoroutineContext().ensureActive()
-                val batch = service.nextBatch(sessionId, 250)
+                val batch = service.nextBatch(sessionId, 150)
                 if (batch.isEmpty()) break
 
                 for (row in batch) {
